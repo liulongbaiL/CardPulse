@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">卡脉</string>
+    <string name="widget_description">一目了然查看即将到期的银行卡与 PAYG 保号卡倒计时</string>
+    <string name="notification_listener_label">卡脉本地动账与扣费嗅探</string>
+</resources>
