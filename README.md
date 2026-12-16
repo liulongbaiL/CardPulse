@@ -21,8 +21,9 @@
   - **TCO 年度养卡成本折算与断舍离评估**
 - **三重防杀后台提醒体系**：`WorkManager` + `AlarmManager` 精准提醒（通知栏快捷打卡）、**写入系统本地日历双保险**、**Jetpack Glance Material 3 桌面微件**，以及可选的本地动账/扣费通知辅助嗅探。
 
-## 构建说明
+## 使用说明与构建
 
+- **完整使用说明书**：[USER_GUIDE.md](USER_GUIDE.md)
 - 环境要求：JDK 17+ / Android SDK 35
 - 本地构建与单元测试：
 
