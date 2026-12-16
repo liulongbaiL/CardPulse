@@ -2,6 +2,13 @@
 -keep class net.zetetic.** { *; }
 -keep class net.sqlcipher.** { *; }
 
+# Strip debug/verbose/info logs from Release builds
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+
 # Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt

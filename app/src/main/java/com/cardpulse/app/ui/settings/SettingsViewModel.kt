@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.cardpulse.app.core.datastore.ThemeMode
 import com.cardpulse.app.core.datastore.UserPreferences
 import com.cardpulse.app.core.datastore.UserPreferencesRepository
+import com.cardpulse.app.core.security.BackupCrypto
 import com.cardpulse.app.data.local.entity.CardEntity
 import com.cardpulse.app.data.local.entity.CarrierLocationEntity
 import com.cardpulse.app.data.local.entity.LocationCategory
@@ -58,6 +59,7 @@ class SettingsViewModel @Inject constructor(
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefsRepo.updateThemeMode(mode) }
     fun setAmoledBlack(enabled: Boolean) = viewModelScope.launch { prefsRepo.updateAmoledPureBlack(enabled) }
     fun setAppBiometricLock(enabled: Boolean) = viewModelScope.launch { prefsRepo.updateAppBiometricLock(enabled) }
+    fun setScreenshotProtection(enabled: Boolean) = viewModelScope.launch { prefsRepo.updateScreenshotProtection(enabled) }
     fun setMaskIdentifiers(enabled: Boolean) = viewModelScope.launch { prefsRepo.updateMaskIdentifiers(enabled) }
 
     fun setReminderTime(hour: Int, minute: Int) = viewModelScope.launch {
@@ -66,15 +68,16 @@ class SettingsViewModel @Inject constructor(
         _toastEvents.emit("已更新每日提醒时间为 %02d:%02d".format(hour, minute))
     }
 
-    fun setCalendarSync(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.updateCalendarSync(enabled)
-        if (enabled) syncCalendarNow()
+    fun setCalendarSync(enabled: Boolean, maskTitles: Boolean = true) = viewModelScope.launch {
+        prefsRepo.updateCalendarSync(enabled, maskTitles)
+        if (enabled) syncCalendarNow(maskTitles)
     }
 
-    fun syncCalendarNow() = viewModelScope.launch {
-        val res = calendarSyncManager.syncAllActiveCards()
+    fun syncCalendarNow(maskTitles: Boolean = uiState.value.prefs.maskCalendarTitles) = viewModelScope.launch {
+        val res = calendarSyncManager.syncAllActiveCards(maskTitles)
         res.onSuccess { count ->
-            _toastEvents.emit("已同步 $count 张卡片的保活红线至系统日历")
+            val modeLabel = if (maskTitles) "脱敏模式" else "原名模式"
+            _toastEvents.emit("已按「$modeLabel」同步 $count 张卡片红线至系统日历")
         }.onFailure { err ->
             _toastEvents.emit("同步失败：${err.message}")
         }
@@ -126,14 +129,15 @@ class SettingsViewModel @Inject constructor(
     fun importBackup(uri: Uri, password: String) = viewModelScope.launch {
         runCatching {
             val bytes = withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: error("无法读取备份文件")
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BackupCrypto.readBoundedBytes(stream)
+                } ?: error("无法读取备份文件")
             }
             backupRepository.importEncrypted(bytes, password)
         }.onSuccess { count ->
             _toastEvents.emit("加密备份恢复成功，共还原 $count 张卡片")
         }.onFailure { err ->
-            _toastEvents.emit("恢复失败（请检查密码是否正确）：${err.message}")
+            _toastEvents.emit("恢复失败（请检查文件与口令）：${err.message}")
         }
     }
 }

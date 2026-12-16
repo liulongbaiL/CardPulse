@@ -63,9 +63,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cardpulse.app.core.datastore.ThemeMode
+import com.cardpulse.app.core.security.BackupCrypto
+import com.cardpulse.app.core.security.BiometricHelper
 import com.cardpulse.app.ui.components.PixelGroupedSection
 import com.cardpulse.app.ui.theme.LocalPulseSemanticColors
 import java.time.LocalDate
@@ -85,6 +88,8 @@ fun SettingsScreen(
     var showRatesDialog by remember { mutableStateOf(false) }
     var showArchivedDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
+    var showCalendarPrivacyDialog by remember { mutableStateOf(false) }
+    var pendingCalendarMaskedChoice by remember { mutableStateOf(true) }
     var pendingExportUri by remember { mutableStateOf<Uri?>(null) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -98,7 +103,7 @@ fun SettingsScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { res ->
         if (res.values.all { it }) {
-            viewModel.setCalendarSync(true)
+            viewModel.setCalendarSync(true, pendingCalendarMaskedChoice)
         } else {
             Toast.makeText(context, "未授予日历权限，无法写入系统本地保活日历", Toast.LENGTH_SHORT).show()
         }
@@ -146,12 +151,12 @@ fun SettingsScreen(
                         Icon(Icons.Outlined.VerifiedUser, null, tint = semantic.onSafeContainer)
                         Column {
                             Text(
-                                "零联网权限 · SQLCipher 硬件加密",
+                                "零联网权限 · SQLCipher + 双重硬件密钥加密",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = semantic.onSafeContainer
                             )
                             Text(
-                                "本应用未申请任何网络权限，所有银行卡尾号、手机号与 PIN/PUK 仅加密存放于本机。",
+                                "本应用未申请任何网络权限，数据库与 PIN/PUK 保险箱分别由独立硬件密钥加密存储于本机。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = semantic.onSafeContainer
                             )
@@ -163,7 +168,7 @@ fun SettingsScreen(
             // Group 1: Appearance & Privacy
             item {
                 PixelGroupedSection(
-                    title = "Google 外观与隐私",
+                    title = "Google 外观与安全防护",
                     items = listOf(
                         {
                             ListItem(
@@ -207,9 +212,41 @@ fun SettingsScreen(
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 headlineContent = { Text("启动应用生物识别锁") },
-                                supportingContent = { Text("打开卡脉时要求指纹或面容验证") },
+                                supportingContent = { Text("冷启动及切后台返回时强制验证指纹/面容") },
                                 trailingContent = {
-                                    Switch(checked = prefs.requireAppBiometricLock, onCheckedChange = viewModel::setAppBiometricLock)
+                                    Switch(
+                                        checked = prefs.requireAppBiometricLock,
+                                        onCheckedChange = { enable ->
+                                            val act = context as? FragmentActivity
+                                            if (act == null || !BiometricHelper.canAuthenticate(act)) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "请先在系统设置中设置锁屏密码或录入指纹后再启用应用锁",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            } else {
+                                                BiometricHelper.authenticate(
+                                                    activity = act,
+                                                    title = if (enable) "验证身份以开启应用锁" else "验证身份以关闭应用锁",
+                                                    onSuccess = { viewModel.setAppBiometricLock(enable) }
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            )
+                        },
+                        {
+                            ListItem(
+                                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                headlineContent = { Text("防截屏与多任务隐私遮罩") },
+                                supportingContent = { Text("阻止系统最近任务缩略图缓存及恶意录屏 (应用锁开启时强制生效)") },
+                                trailingContent = {
+                                    Switch(
+                                        checked = prefs.enableScreenshotProtection || prefs.requireAppBiometricLock,
+                                        enabled = !prefs.requireAppBiometricLock,
+                                        onCheckedChange = viewModel::setScreenshotProtection
+                                    )
                                 }
                             )
                         },
@@ -236,7 +273,7 @@ fun SettingsScreen(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 leadingContent = { Icon(Icons.Outlined.Schedule, null) },
                                 headlineContent = { Text("每日提醒时间") },
-                                supportingContent = { Text("%02d:%02d（空闲时段推送红线与凑单摘要）".format(prefs.reminderHour, prefs.reminderMinute)) },
+                                supportingContent = { Text("%02d:%02d（锁屏通知默认隐藏具体银行名称）".format(prefs.reminderHour, prefs.reminderMinute)) },
                                 modifier = Modifier.clickable { showReminderDialog = true }
                             )
                         },
@@ -245,15 +282,16 @@ fun SettingsScreen(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 leadingContent = { Icon(Icons.Outlined.CalendarMonth, null) },
                                 headlineContent = { Text("写入系统本地日历双保险") },
-                                supportingContent = { Text("即使被系统杀后台，自带日历也会准时响铃") },
+                                supportingContent = {
+                                    val mode = if (prefs.maskCalendarTitles) "当前为隐私脱敏日程" else "当前为原名日程"
+                                    Text("即使被杀后台自带日历也准时响铃（$mode）")
+                                },
                                 trailingContent = {
                                     Switch(
                                         checked = prefs.calendarSyncEnabled,
                                         onCheckedChange = { enable ->
                                             if (enable) {
-                                                calendarPermLauncher.launch(
-                                                    arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
-                                                )
+                                                showCalendarPrivacyDialog = true
                                             } else {
                                                 viewModel.setCalendarSync(false)
                                             }
@@ -335,9 +373,21 @@ fun SettingsScreen(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 leadingContent = { Icon(Icons.Outlined.Backup, null) },
                                 headlineContent = { Text("导出 AES-256 加密备份 (.cpbak)") },
-                                supportingContent = { Text("通过系统文件选择器存入本地/网盘目录") },
+                                supportingContent = { Text("需验证身份并设置至少 8 位高强度口令") },
                                 modifier = Modifier.clickable {
-                                    exportLauncher.launch("CardPulse_Backup_${LocalDate.now()}.cpbak")
+                                    val act = context as? FragmentActivity
+                                    if (act != null && BiometricHelper.canAuthenticate(act)) {
+                                        BiometricHelper.authenticate(
+                                            activity = act,
+                                            title = "验证身份以导出加密备份",
+                                            subtitle = "备份包含全部卡片与保险箱数据，导出过程受 AES-256 保护",
+                                            onSuccess = {
+                                                exportLauncher.launch("CardPulse_Backup_${LocalDate.now()}.cpbak")
+                                            }
+                                        )
+                                    } else {
+                                        exportLauncher.launch("CardPulse_Backup_${LocalDate.now()}.cpbak")
+                                    }
                                 }
                             )
                         },
@@ -346,7 +396,7 @@ fun SettingsScreen(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 leadingContent = { Icon(Icons.Outlined.Restore, null) },
                                 headlineContent = { Text("从加密备份恢复 (.cpbak)") },
-                                supportingContent = { Text("输入备份口令解密还原全部卡片与历史流水") },
+                                supportingContent = { Text("输入备份口令解密还原（单文件限制 20 MB 内）") },
                                 modifier = Modifier.clickable {
                                     importLauncher.launch(arrayOf("*/*"))
                                 }
@@ -364,6 +414,41 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+
+    // Calendar Privacy Informed Consent Dialog
+    if (showCalendarPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showCalendarPrivacyDialog = false },
+            title = { Text("系统日历隐私保护提示") },
+            text = {
+                Text(
+                    "Android 系统日历属于全局共享数据库，手机上其他拥有「读取日历」权限的第三方联网应用也可读取日程标题。\n\n" +
+                        "建议选择「脱敏模式同步」（日程仅显示“卡片 #ID (HK)”，不暴露具体银行或运营商名称）。"
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showCalendarPrivacyDialog = false
+                    pendingCalendarMaskedChoice = true
+                    calendarPermLauncher.launch(
+                        arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+                    )
+                }) { Text("脱敏同步（推荐）") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showCalendarPrivacyDialog = false
+                        pendingCalendarMaskedChoice = false
+                        calendarPermLauncher.launch(
+                            arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+                        )
+                    }) { Text("原名同步") }
+                    TextButton(onClick = { showCalendarPrivacyDialog = false }) { Text("取消") }
+                }
+            }
+        )
     }
 
     // Reminder time dialog
@@ -509,6 +594,7 @@ fun SettingsScreen(
         BackupPasswordDialog(
             title = "设置备份加密密码",
             confirmLabel = "加密导出",
+            requireMinLength = true,
             onDismiss = { pendingExportUri = null },
             onConfirm = { pwd ->
                 viewModel.exportBackup(uri, pwd)
@@ -522,6 +608,7 @@ fun SettingsScreen(
         BackupPasswordDialog(
             title = "输入备份解密密码",
             confirmLabel = "解密恢复",
+            requireMinLength = false,
             onDismiss = { pendingImportUri = null },
             onConfirm = { pwd ->
                 viewModel.importBackup(uri, pwd)
@@ -535,25 +622,42 @@ fun SettingsScreen(
 private fun BackupPasswordDialog(
     title: String,
     confirmLabel: String,
+    requireMinLength: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     var pwd by remember { mutableStateOf("") }
+    val minLen = if (requireMinLength) BackupCrypto.MIN_PASSWORD_LENGTH else 1
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
-                value = pwd,
-                onValueChange = { pwd = it },
-                label = { Text("备份口令（AES-256-GCM）") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column {
+                OutlinedTextField(
+                    value = pwd,
+                    onValueChange = { pwd = it },
+                    label = {
+                        Text(
+                            if (requireMinLength) "备份口令（至少 $minLen 位，AES-256-GCM）"
+                            else "输入备份口令"
+                        )
+                    },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (requireMinLength && pwd.isNotEmpty() && pwd.length < minLen) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "口令长度不足 $minLen 位，建议使用字母与数字组合防离线爆破",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
         },
         confirmButton = {
-            Button(enabled = pwd.length >= 4, onClick = { onConfirm(pwd) }) { Text(confirmLabel) }
+            Button(enabled = pwd.length >= minLen, onClick = { onConfirm(pwd) }) { Text(confirmLabel) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )

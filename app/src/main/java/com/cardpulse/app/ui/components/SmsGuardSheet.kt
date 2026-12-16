@@ -48,6 +48,7 @@ import com.cardpulse.app.core.security.BiometricHelper
 import com.cardpulse.app.core.util.IntentLauncher
 import com.cardpulse.app.data.local.entity.SmsSendMode
 import com.cardpulse.app.domain.model.CardComputedState
+import com.cardpulse.app.domain.model.VaultSecret
 import com.cardpulse.app.ui.theme.LocalPulseSemanticColors
 import java.util.Locale
 
@@ -55,6 +56,7 @@ import java.util.Locale
 @Composable
 fun SmsGuardBottomSheet(
     state: CardComputedState,
+    decryptVault: (String) -> VaultSecret,
     onDismiss: () -> Unit,
     onDirectSmsSentAndCheckIn: () -> Unit,
     onOpenTopUpCheckIn: () -> Unit
@@ -174,7 +176,7 @@ fun SmsGuardBottomSheet(
                                     BiometricHelper.authenticate(
                                         activity = act,
                                         onSuccess = {
-                                            val vault = IntentLauncher.parseVault(card.vaultSecretJson)
+                                            val vault = decryptVault(card.vaultSecretJson)
                                             unlockedPin = buildString {
                                                 append("PIN1: ${vault.pin1.ifBlank { "未记录" }}")
                                                 if (vault.puk1.isNotBlank()) append("  |  PUK1: ${vault.puk1}")

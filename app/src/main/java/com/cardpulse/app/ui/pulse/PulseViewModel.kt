@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cardpulse.app.core.datastore.UserPreferences
 import com.cardpulse.app.core.datastore.UserPreferencesRepository
+import com.cardpulse.app.core.security.KeystoreManager
 import com.cardpulse.app.data.local.entity.ActionType
 import com.cardpulse.app.data.local.entity.CardType
 import com.cardpulse.app.data.local.entity.SniffSuggestionEntity
@@ -14,6 +15,7 @@ import com.cardpulse.app.domain.model.BatchGroup
 import com.cardpulse.app.domain.model.CardComputedState
 import com.cardpulse.app.domain.model.CheckInResult
 import com.cardpulse.app.domain.model.PulseHealthStatus
+import com.cardpulse.app.domain.model.VaultSecret
 import com.cardpulse.app.domain.usecase.BatchAlignmentUseCase
 import com.cardpulse.app.domain.usecase.CardStateMapper
 import com.cardpulse.app.reminder.SystemCalendarSyncManager
@@ -49,7 +51,8 @@ class PulseViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val repository: CardRepository,
     private val prefsRepo: UserPreferencesRepository,
-    private val calendarSyncManager: SystemCalendarSyncManager
+    private val calendarSyncManager: SystemCalendarSyncManager,
+    private val keystoreManager: KeystoreManager
 ) : ViewModel() {
 
     private val _checkInEvents = MutableSharedFlow<CheckInResult>()
@@ -84,6 +87,8 @@ class PulseViewModel @Inject constructor(
             prefs = prefs
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PulseUiState())
+
+    fun decryptVault(stored: String): VaultSecret = keystoreManager.decryptVaultSecret(stored)
 
     fun performCheckIn(
         cardId: Long,
@@ -159,7 +164,7 @@ class PulseViewModel @Inject constructor(
     private suspend fun refreshSideEffects() {
         runCatching { PulseGlanceWidget().updateAll(context) }
         if (uiState.value.prefs.calendarSyncEnabled && calendarSyncManager.hasCalendarPermission()) {
-            calendarSyncManager.syncAllActiveCards()
+            calendarSyncManager.syncAllActiveCards(uiState.value.prefs.maskCalendarTitles)
         }
     }
 }

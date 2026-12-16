@@ -283,7 +283,12 @@ fun PulseScreen(
                         onCardClick = { onOpenCardDetail(state.card.id) },
                         onQuickActionClick = {
                             if (state.card.cardType == CardType.BANK_CARD) {
-                                IntentLauncher.launchBankAppWithOptionalFpsCopy(context, state.card, state.buddyCard)
+                                IntentLauncher.launchBankAppWithOptionalFpsCopy(
+                                    context = context,
+                                    card = state.card,
+                                    buddyCard = state.buddyCard,
+                                    decryptVault = viewModel::decryptVault
+                                )
                             } else {
                                 smsGuardTarget = state
                             }
@@ -324,6 +329,7 @@ fun PulseScreen(
     smsGuardTarget?.let { target ->
         SmsGuardBottomSheet(
             state = target,
+            decryptVault = viewModel::decryptVault,
             onDismiss = { smsGuardTarget = null },
             onDirectSmsSentAndCheckIn = {
                 viewModel.performCheckIn(target.card.id, ActionType.SMS_OUT, note = "本机指定卡槽直发保号短信")

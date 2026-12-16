@@ -31,8 +31,8 @@ object DatabaseModule {
     ): CardPulseDatabase {
         System.loadLibrary("sqlcipher")
         val passphrase = keystoreManager.getOrCreateDatabasePassphrase()
-        val factory = SupportOpenHelperFactory(passphrase.copyOf())
-        passphrase.fill(0)
+        // clearPassphrase = true instructs SQLCipher to zeroize the byte array immediately after opening
+        val factory = SupportOpenHelperFactory(passphrase, null, true)
 
         return Room.databaseBuilder(
             context,

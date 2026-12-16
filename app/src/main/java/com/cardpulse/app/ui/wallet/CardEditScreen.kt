@@ -15,6 +15,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -37,11 +39,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.cardpulse.app.core.util.IntentLauncher
+import com.cardpulse.app.core.security.BiometricHelper
 import com.cardpulse.app.data.local.entity.CardEntity
 import com.cardpulse.app.data.local.entity.CardType
 import com.cardpulse.app.data.local.entity.RuleModel
@@ -64,11 +68,15 @@ fun CardEditScreen(
     viewModel: WalletViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val today = remember { LocalDate.now() }
     val json = remember { Json { ignoreUnknownKeys = true } }
+    val isEditingExisting = cardId != null && cardId > 0L
 
     var loaded by remember { mutableStateOf(false) }
     var editingEntity by remember { mutableStateOf<CardEntity?>(null) }
+    // Security gate: editing an existing card keeps vault fields locked & un-decrypted until biometric auth
+    var vaultEditUnlocked by remember(isEditingExisting) { mutableStateOf(!isEditingExisting) }
 
     var cardType by remember { mutableStateOf(blankType ?: CardType.BANK_CARD) }
     var title by remember { mutableStateOf("") }
@@ -159,13 +167,15 @@ fun CardEditScreen(
             targetAppPackage = seed.targetAppPackage
             sniffKeywords = seed.sniffKeywords
             boundServicesText = CardRuleCalculator.parseBoundServices(seed.boundServicesJson).joinToString(", ")
-
-            val vault = IntentLauncher.parseVault(seed.vaultSecretJson)
-            pin1 = vault.pin1
-            puk1 = vault.puk1
-            iccid = vault.iccid
-            fpsId = vault.fpsId
-            secretNote = vault.secretNote
+            // Never auto-decrypt existing card's vaultSecretJson before biometric verification!
+            if (!isEditingExisting) {
+                val vault = viewModel.decryptVault(seed.vaultSecretJson)
+                pin1 = vault.pin1
+                puk1 = vault.puk1
+                iccid = vault.iccid
+                fpsId = vault.fpsId
+                secretNote = vault.secretNote
+            }
         }
         loaded = true
     }
@@ -186,13 +196,19 @@ fun CardEditScreen(
                             val cycle = cycleDaysText.toIntOrNull()?.coerceAtLeast(1) ?: 180
                             val parsedNextDue = runCatching { LocalDate.parse(nextDueText.trim()).toEpochDay() }
                                 .getOrDefault(today.plusDays(cycle.toLong()).toEpochDay())
-                            val vault = VaultSecret(
-                                pin1 = pin1.trim(),
-                                puk1 = puk1.trim(),
-                                iccid = iccid.trim(),
-                                fpsId = fpsId.trim(),
-                                secretNote = secretNote.trim()
-                            )
+                            val encryptedVaultPayload = if (vaultEditUnlocked) {
+                                viewModel.encryptVault(
+                                    VaultSecret(
+                                        pin1 = pin1.trim(),
+                                        puk1 = puk1.trim(),
+                                        iccid = iccid.trim(),
+                                        fpsId = fpsId.trim(),
+                                        secretNote = secretNote.trim()
+                                    )
+                                )
+                            } else {
+                                viewModel.ensureVaultEncrypted(editingEntity?.vaultSecretJson.orEmpty())
+                            }
                             val servicesList = boundServicesText
                                 .split(",", "，")
                                 .map { it.trim() }
@@ -240,7 +256,7 @@ fun CardEditScreen(
                                 targetAppPackage = targetAppPackage.trim(),
                                 sniffKeywords = sniffKeywords.trim(),
                                 boundServicesJson = json.encodeToString(servicesList),
-                                vaultSecretJson = json.encodeToString(vault)
+                                vaultSecretJson = encryptedVaultPayload
                             )
                             viewModel.saveCard(entity) { onBack() }
                         }
@@ -558,17 +574,45 @@ fun CardEditScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            SectionHeader("指纹保险箱（硬件加密，查看需生物识别）")
-            if (cardType == CardType.SIM_CARD) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = pin1, onValueChange = { pin1 = it }, label = { Text("SIM PIN1") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = puk1, onValueChange = { puk1 = it }, label = { Text("SIM PUK1") }, singleLine = true, modifier = Modifier.weight(1f))
+            SectionHeader("指纹保险箱（二次硬件密钥加密，查看/修改需生物识别）")
+            if (!vaultEditUnlocked) {
+                OutlinedButton(
+                    onClick = {
+                        val act = context as? FragmentActivity
+                        if (act != null) {
+                            BiometricHelper.authenticate(
+                                activity = act,
+                                title = "验证身份以编辑保险箱字段",
+                                subtitle = "解锁后可查看或修改 PIN / PUK / FPS 识别码",
+                                onSuccess = {
+                                    val vault = viewModel.decryptVault(editingEntity?.vaultSecretJson.orEmpty())
+                                    pin1 = vault.pin1
+                                    puk1 = vault.puk1
+                                    iccid = vault.iccid
+                                    fpsId = vault.fpsId
+                                    secretNote = vault.secretNote
+                                    vaultEditUnlocked = true
+                                }
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.Fingerprint, contentDescription = null)
+                    Text(" 指纹/面容解锁以查看或修改 PIN / PUK / 识别码")
                 }
-                OutlinedTextField(value = iccid, onValueChange = { iccid = it }, label = { Text("ICCID / EID 备忘") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             } else {
-                OutlinedTextField(value = fpsId, onValueChange = { fpsId = it }, label = { Text("FPS 转数快识别码 / 同名收款备注") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (cardType == CardType.SIM_CARD) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = pin1, onValueChange = { pin1 = it }, label = { Text("SIM PIN1") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = puk1, onValueChange = { puk1 = it }, label = { Text("SIM PUK1") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(value = iccid, onValueChange = { iccid = it }, label = { Text("ICCID / EID 备忘") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                } else {
+                    OutlinedTextField(value = fpsId, onValueChange = { fpsId = it }, label = { Text("FPS 转数快识别码 / 同名收款备注") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                OutlinedTextField(value = secretNote, onValueChange = { secretNote = it }, label = { Text("其他加密备忘（安全问题提示等）") }, modifier = Modifier.fillMaxWidth())
             }
-            OutlinedTextField(value = secretNote, onValueChange = { secretNote = it }, label = { Text("其他加密备忘（安全问题提示等）") }, modifier = Modifier.fillMaxWidth())
 
             Spacer(modifier = Modifier.height(36.dp))
         }

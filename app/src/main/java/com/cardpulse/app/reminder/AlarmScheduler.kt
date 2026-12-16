@@ -49,7 +49,9 @@ class AlarmScheduler @Inject constructor(
 
     fun scheduleDailyExactAlarm(hour: Int, minute: Int) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(context, ExactReminderReceiver::class.java)
+        val intent = Intent(context, ExactReminderReceiver::class.java).apply {
+            action = ACTION_DAILY_ALARM
+        }
         val pending = PendingIntent.getBroadcast(
             context,
             REQ_DAILY_ALARM,
@@ -118,11 +120,20 @@ class AlarmScheduler @Inject constructor(
                 else -> "【紧急红线】${card.title} 仅剩 ${st.remainingDays} 天"
             }
 
+            val publicRedacted = NotificationCompat.Builder(context, CHANNEL_URGENT)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("卡脉保活紧急提醒")
+                .setContentText("您有即将到期的卡片待处理，解锁手机查看详情")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+
             val notif = NotificationCompat.Builder(context, CHANNEL_URGENT)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(title)
                 .setContentText(card.recommendedActionText.ifBlank { "点击打开卡脉完成保活操作" })
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicRedacted)
                 .setAutoCancel(true)
                 .setContentIntent(openPending)
                 .addAction(0, "已完成打卡", checkInPending)
@@ -141,11 +152,18 @@ class AlarmScheduler @Inject constructor(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val names = batchable.take(3).joinToString("、") { it.card.title }
+            val publicSummary = NotificationCompat.Builder(context, CHANNEL_SUMMARY)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("卡脉临期凑单提醒")
+                .setContentText("您有 ${batchable.size} 张卡片进入临期窗口")
+                .build()
             val notif = NotificationCompat.Builder(context, CHANNEL_SUMMARY)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("有 ${batchable.size} 张卡片进入 30 天临期凑单窗口")
                 .setContentText("$names 等卡片可顺手一并保活")
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicSummary)
                 .setAutoCancel(true)
                 .setContentIntent(openPending)
                 .build()
@@ -172,10 +190,18 @@ class AlarmScheduler @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val publicSniff = NotificationCompat.Builder(context, CHANNEL_SUMMARY)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("卡脉保活确认")
+            .setContentText("解锁手机确认是否顺延卡片保活周期")
+            .build()
+
         val notif = NotificationCompat.Builder(context, CHANNEL_SUMMARY)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("检测到【${card.title}】动账/扣费通知")
             .setContentText("命中关键词「$keyword」，是否一键顺延保活周期？")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicSniff)
             .setAutoCancel(true)
             .addAction(0, "一键顺延", checkInPending)
             .build()
@@ -188,6 +214,7 @@ class AlarmScheduler @Inject constructor(
         const val CHANNEL_SUMMARY = "cardpulse_summary"
         const val EXTRA_CARD_ID = "extra_card_id"
         const val EXTRA_NOTIF_ID = "extra_notif_id"
+        const val ACTION_DAILY_ALARM = "com.cardpulse.app.ACTION_DAILY_ALARM"
         const val ACTION_QUICK_CHECKIN = "com.cardpulse.app.ACTION_QUICK_CHECKIN"
         private const val REQ_DAILY_ALARM = 1001
         private const val REQ_SUMMARY = 1002

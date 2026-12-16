@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.File
 
 class BackupCryptoAndManifestTest {
@@ -20,10 +21,28 @@ class BackupCryptoAndManifestTest {
         assertEquals(sample, decrypted)
 
         try {
-            BackupCrypto.decrypt(encrypted, "WrongPassword")
+            BackupCrypto.decrypt(encrypted, "WrongPassword123")
             fail("Expected AEADBadTagException for wrong password")
         } catch (_: Exception) {
             // Expected
+        }
+    }
+
+    @Test
+    fun backupCrypto_rejectsWeakPasswordAndOversizedStream() {
+        try {
+            BackupCrypto.encrypt("{}", "1234")
+            fail("Expected weak password (<8 chars) to be rejected")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("8"))
+        }
+
+        val oversizedStream = ByteArrayInputStream(ByteArray(1024))
+        try {
+            BackupCrypto.readBoundedBytes(oversizedStream, maxBytes = 512)
+            fail("Expected oversized stream to be rejected before OOM")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("限制"))
         }
     }
 

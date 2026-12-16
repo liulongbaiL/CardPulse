@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cardpulse.app.core.datastore.UserPreferences
 import com.cardpulse.app.core.datastore.UserPreferencesRepository
+import com.cardpulse.app.core.security.KeystoreManager
 import com.cardpulse.app.data.local.entity.ActionType
 import com.cardpulse.app.data.local.entity.CardEntity
 import com.cardpulse.app.data.local.entity.CarrierLocationEntity
@@ -11,6 +12,7 @@ import com.cardpulse.app.data.local.entity.KeepAliveLogEntity
 import com.cardpulse.app.data.repository.CardRepository
 import com.cardpulse.app.domain.model.CardComputedState
 import com.cardpulse.app.domain.model.CheckInResult
+import com.cardpulse.app.domain.model.VaultSecret
 import com.cardpulse.app.domain.usecase.CardStateMapper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
@@ -32,7 +34,8 @@ data class WalletUiState(
 @HiltViewModel
 class WalletViewModel @Inject constructor(
     private val repository: CardRepository,
-    private val prefsRepo: UserPreferencesRepository
+    private val prefsRepo: UserPreferencesRepository,
+    private val keystoreManager: KeystoreManager
 ) : ViewModel() {
 
     private val _checkInEvents = MutableSharedFlow<CheckInResult>()
@@ -54,6 +57,10 @@ class WalletViewModel @Inject constructor(
         repository.observeLogsForCard(cardId)
 
     suspend fun getCardById(cardId: Long): CardEntity? = repository.getCardById(cardId)
+
+    fun encryptVault(secret: VaultSecret): String = keystoreManager.encryptVaultSecret(secret)
+    fun ensureVaultEncrypted(rawOrEncrypted: String): String = keystoreManager.encryptVaultRawJson(rawOrEncrypted)
+    fun decryptVault(stored: String): VaultSecret = keystoreManager.decryptVaultSecret(stored)
 
     fun saveCard(card: CardEntity, onSaved: (Long) -> Unit = {}) {
         viewModelScope.launch {

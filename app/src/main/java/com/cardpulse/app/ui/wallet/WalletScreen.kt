@@ -200,7 +200,12 @@ fun WalletScreen(
                             onCardClick = { onOpenCardDetail(state.card.id) },
                             onQuickActionClick = {
                                 if (state.card.cardType == CardType.BANK_CARD) {
-                                    IntentLauncher.launchBankAppWithOptionalFpsCopy(context, state.card, state.buddyCard)
+                                    IntentLauncher.launchBankAppWithOptionalFpsCopy(
+                                        context = context,
+                                        card = state.card,
+                                        buddyCard = state.buddyCard,
+                                        decryptVault = viewModel::decryptVault
+                                    )
                                 } else {
                                     smsGuardTarget = state
                                 }
@@ -218,7 +223,12 @@ fun WalletScreen(
                         onCardClick = { onOpenCardDetail(state.card.id) },
                         onQuickActionClick = {
                             if (state.card.cardType == CardType.BANK_CARD) {
-                                IntentLauncher.launchBankAppWithOptionalFpsCopy(context, state.card, state.buddyCard)
+                                IntentLauncher.launchBankAppWithOptionalFpsCopy(
+                                    context = context,
+                                    card = state.card,
+                                    buddyCard = state.buddyCard,
+                                    decryptVault = viewModel::decryptVault
+                                )
                             } else {
                                 smsGuardTarget = state
                             }
@@ -265,6 +275,7 @@ fun WalletScreen(
     smsGuardTarget?.let { target ->
         SmsGuardBottomSheet(
             state = target,
+            decryptVault = viewModel::decryptVault,
             onDismiss = { smsGuardTarget = null },
             onDirectSmsSentAndCheckIn = {
                 viewModel.performCheckIn(

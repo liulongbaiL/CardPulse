@@ -28,6 +28,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.cardpulse.app.MainActivity
 import com.cardpulse.app.core.datastore.UserPreferences
+import com.cardpulse.app.core.datastore.UserPreferencesRepository
 import com.cardpulse.app.data.local.dao.CardDao
 import com.cardpulse.app.data.local.dao.CarrierLocationDao
 import com.cardpulse.app.domain.model.CardComputedState
@@ -37,30 +38,33 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.first
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface WidgetEntryPoint {
     fun cardDao(): CardDao
     fun locationDao(): CarrierLocationDao
+    fun prefsRepo(): UserPreferencesRepository
 }
 
 class PulseGlanceWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val entryPoint = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
+        val prefs = runCatching { entryPoint.prefsRepo().preferencesFlow.first() }.getOrDefault(UserPreferences())
         val cards = runCatching { entryPoint.cardDao().getActiveCards() }.getOrDefault(emptyList())
         val locs = runCatching { entryPoint.locationDao().getAll() }.getOrDefault(emptyList())
-        val top3 = CardStateMapper.mapAll(cards, locs, UserPreferences()).take(3)
+        val top3 = CardStateMapper.mapAll(cards, locs, prefs).take(3)
 
         provideContent {
             GlanceTheme {
-                WidgetBody(context, top3)
+                WidgetBody(context, top3, maskNames = prefs.requireAppBiometricLock)
             }
         }
     }
 
     @Composable
-    private fun WidgetBody(context: Context, items: List<CardComputedState>) {
+    private fun WidgetBody(context: Context, items: List<CardComputedState>, maskNames: Boolean) {
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
@@ -101,8 +105,9 @@ class PulseGlanceWidget : GlanceAppWidget() {
                             .padding(vertical = 3.dp)
                             .clickable(actionStartActivity(intent))
                     ) {
+                        val displayName = if (maskNames) "已保护卡片 (${state.card.regionCode})" else state.card.title
                         Text(
-                            text = state.card.title,
+                            text = displayName,
                             style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp),
                             maxLines = 1,
                             modifier = GlanceModifier.defaultWeight()

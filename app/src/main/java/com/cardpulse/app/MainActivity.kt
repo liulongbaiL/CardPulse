@@ -5,11 +5,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.cardpulse.app.core.datastore.UserPreferences
 import com.cardpulse.app.core.datastore.UserPreferencesRepository
 import com.cardpulse.app.core.security.BiometricHelper
 import com.cardpulse.app.reminder.AlarmScheduler
@@ -54,7 +55,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Default secure window before preferences finish loading (Fail-Closed)
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE
+        )
         enableEdgeToEdge()
+        appUnlocked = savedInstanceState?.getBoolean(KEY_APP_UNLOCKED, false) ?: false
         deepLinkCardId = intent?.getLongExtra(AlarmScheduler.EXTRA_CARD_ID, -1L)?.takeIf { it > 0L }
 
         alarmScheduler.ensureNotificationChannels()
@@ -65,7 +72,29 @@ class MainActivity : AppCompatActivity() {
         }
 
         setContent {
-            val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = UserPreferences())
+            // Fail-Closed: null initialValue prevents rendering NavHost before lock preference is known
+            val prefsState by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = null)
+            val prefs = prefsState
+
+            if (prefs == null) {
+                CardPulseTheme {
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.fillMaxSize())
+                    }
+                }
+                return@setContent
+            }
+
+            LaunchedEffect(prefs.enableScreenshotProtection, prefs.requireAppBiometricLock) {
+                if (prefs.enableScreenshotProtection || prefs.requireAppBiometricLock) {
+                    window.setFlags(
+                        WindowManager.LayoutParams.FLAG_SECURE,
+                        WindowManager.LayoutParams.FLAG_SECURE
+                    )
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
 
             LaunchedEffect(prefs.reminderHour, prefs.reminderMinute) {
                 alarmScheduler.scheduleDailyExactAlarm(prefs.reminderHour, prefs.reminderMinute)
@@ -112,8 +141,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (isChangingConfigurations) {
+            outState.putBoolean(KEY_APP_UNLOCKED, appUnlocked)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Auto-relock immediately when leaving the app to background or turning screen off
+        if (!isChangingConfigurations && !BiometricHelper.isPromptShowing) {
+            appUnlocked = false
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         deepLinkCardId = intent.getLongExtra(AlarmScheduler.EXTRA_CARD_ID, -1L).takeIf { it > 0L }
+    }
+
+    companion object {
+        private const val KEY_APP_UNLOCKED = "key_app_unlocked"
     }
 }

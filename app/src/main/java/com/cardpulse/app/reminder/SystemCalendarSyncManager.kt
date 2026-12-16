@@ -27,7 +27,7 @@ class SystemCalendarSyncManager @Inject constructor(
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
     }
 
-    suspend fun syncAllActiveCards(): Result<Int> {
+    suspend fun syncAllActiveCards(maskTitles: Boolean = true): Result<Int> {
         if (!hasCalendarPermission()) {
             return Result.failure(SecurityException("未授予系统日历读写权限"))
         }
@@ -36,7 +36,7 @@ class SystemCalendarSyncManager @Inject constructor(
             val activeCards = cardDao.getActiveCards()
             var synced = 0
             for (card in activeCards) {
-                val newEventId = upsertCardEvent(calendarId, card)
+                val newEventId = upsertCardEvent(calendarId, card, maskTitles)
                 if (newEventId != null && newEventId != card.calendarEventId) {
                     cardDao.update(card.copy(calendarEventId = newEventId))
                 }
@@ -81,19 +81,27 @@ class SystemCalendarSyncManager @Inject constructor(
         return ContentUris.parseId(inserted)
     }
 
-    private fun upsertCardEvent(calendarId: Long, card: CardEntity): Long? {
+    private fun upsertCardEvent(calendarId: Long, card: CardEntity, maskTitles: Boolean): Long? {
         val resolver = context.contentResolver
         val dueDate = LocalDate.ofEpochDay(card.nextDueEpochDay)
         val startMillis = dueDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val endMillis = dueDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
 
+        val displayTitle = if (maskTitles) {
+            "【卡脉保活】卡片 #${card.id} (${card.regionCode})"
+        } else {
+            "【保活红线】${card.title}"
+        }
+        val displayDesc = if (maskTitles) {
+            "已启用日历隐私脱敏保护，请打开卡脉 App 查看具体银行或手机号及操作详情。"
+        } else {
+            "卡脉自动同步：请完成保活操作（${card.recommendedActionText.ifBlank { "转账或发短信保活" }}）。"
+        }
+
         val values = ContentValues().apply {
             put(CalendarContract.Events.CALENDAR_ID, calendarId)
-            put(CalendarContract.Events.TITLE, "【保活红线】${card.title}")
-            put(
-                CalendarContract.Events.DESCRIPTION,
-                "卡脉自动同步：请完成保活操作（${card.recommendedActionText.ifBlank { "转账或发短信保活" }}）。"
-            )
+            put(CalendarContract.Events.TITLE, displayTitle)
+            put(CalendarContract.Events.DESCRIPTION, displayDesc)
             put(CalendarContract.Events.DTSTART, startMillis)
             put(CalendarContract.Events.DTEND, endMillis)
             put(CalendarContract.Events.ALL_DAY, 1)

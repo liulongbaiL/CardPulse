@@ -52,6 +52,7 @@ import com.cardpulse.app.core.security.BiometricHelper
 import com.cardpulse.app.core.util.IntentLauncher
 import com.cardpulse.app.data.local.entity.ActionType
 import com.cardpulse.app.data.local.entity.CardType
+import com.cardpulse.app.domain.model.VaultSecret
 import com.cardpulse.app.ui.components.CheckInBottomSheet
 import com.cardpulse.app.ui.components.PixelGroupedSection
 import com.cardpulse.app.ui.components.SmsGuardBottomSheet
@@ -109,7 +110,10 @@ fun CardDetailScreen(
     }
 
     val card = state.card
-    val vault = remember(card.vaultSecretJson) { IntentLauncher.parseVault(card.vaultSecretJson) }
+    // Cryptographic & memory isolation: only decrypt vault into RAM after biometric authentication succeeds
+    val vault = remember(card.vaultSecretJson, vaultUnlocked) {
+        if (vaultUnlocked) viewModel.decryptVault(card.vaultSecretJson) else VaultSecret()
+    }
     val boundBanks = remember(uiState.cards, card.id) {
         uiState.cards.filter { it.card.cardType == CardType.BANK_CARD && it.card.boundSimCardId == card.id }
     }
@@ -147,7 +151,13 @@ fun CardDetailScreen(
                     onCardClick = {},
                     onQuickActionClick = {
                         if (card.cardType == CardType.BANK_CARD) {
-                            IntentLauncher.launchBankAppWithOptionalFpsCopy(context, card, state.buddyCard)
+                            IntentLauncher.launchBankAppWithOptionalFpsCopy(
+                                context = context,
+                                card = card,
+                                buddyCard = state.buddyCard,
+                                alreadyUnlockedVault = vaultUnlocked,
+                                decryptVault = viewModel::decryptVault
+                            )
                         } else {
                             showSmsGuard = true
                         }
@@ -259,8 +269,6 @@ fun CardDetailScreen(
                                 val act = context as? FragmentActivity
                                 if (act != null) {
                                     BiometricHelper.authenticate(act, onSuccess = { vaultUnlocked = true })
-                                } else {
-                                    vaultUnlocked = true
                                 }
                             }
                         )
@@ -290,7 +298,7 @@ fun CardDetailScreen(
                                     supportingContent = { Text(v) },
                                     trailingContent = {
                                         IconButton(onClick = {
-                                            IntentLauncher.copyToClipboard(context, k, v, "已复制 $k")
+                                            IntentLauncher.copySensitiveToClipboard(context, k, v)
                                         }) {
                                             Icon(Icons.Outlined.ContentCopy, "复制")
                                         }
@@ -366,6 +374,7 @@ fun CardDetailScreen(
     if (showSmsGuard) {
         SmsGuardBottomSheet(
             state = state,
+            decryptVault = viewModel::decryptVault,
             onDismiss = { showSmsGuard = false },
             onDirectSmsSentAndCheckIn = {
                 viewModel.performCheckIn(card.id, ActionType.SMS_OUT, note = "本机卡槽直发短信")

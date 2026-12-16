@@ -32,6 +32,7 @@ data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val amoledPureBlack: Boolean = false,
     val requireAppBiometricLock: Boolean = false,
+    val enableScreenshotProtection: Boolean = true,
     val maskIdentifiersInList: Boolean = true,
     val reminderHour: Int = 20,
     val reminderMinute: Int = 30,
@@ -39,6 +40,7 @@ data class UserPreferences(
     val urgentDays: Int = 7,
     val batchWindowDays: Int = 45,
     val calendarSyncEnabled: Boolean = false,
+    val maskCalendarTitles: Boolean = true,
     val notificationSniffEnabled: Boolean = false,
     val exchangeRatesToCny: Map<String, Double> = DEFAULT_RATES
 ) {
@@ -76,6 +78,7 @@ class UserPreferencesRepository @Inject constructor(
                 .getOrDefault(ThemeMode.SYSTEM),
             amoledPureBlack = prefs[KEY_AMOLED_BLACK] ?: false,
             requireAppBiometricLock = prefs[KEY_APP_BIOMETRIC_LOCK] ?: false,
+            enableScreenshotProtection = prefs[KEY_SCREENSHOT_PROTECTION] ?: true,
             maskIdentifiersInList = prefs[KEY_MASK_IDENTIFIERS] ?: true,
             reminderHour = prefs[KEY_REMINDER_HOUR] ?: 20,
             reminderMinute = prefs[KEY_REMINDER_MINUTE] ?: 30,
@@ -83,6 +86,7 @@ class UserPreferencesRepository @Inject constructor(
             urgentDays = prefs[KEY_URGENT_DAYS] ?: 7,
             batchWindowDays = prefs[KEY_BATCH_WINDOW] ?: 45,
             calendarSyncEnabled = prefs[KEY_CALENDAR_SYNC] ?: false,
+            maskCalendarTitles = prefs[KEY_MASK_CALENDAR_TITLES] ?: true,
             notificationSniffEnabled = prefs[KEY_SNIFF_ENABLED] ?: false,
             exchangeRatesToCny = parsedRates
         )
@@ -104,6 +108,10 @@ class UserPreferencesRepository @Inject constructor(
         context.dataStore.edit { it[KEY_APP_BIOMETRIC_LOCK] = enabled }
     }
 
+    suspend fun updateScreenshotProtection(enabled: Boolean) {
+        context.dataStore.edit { it[KEY_SCREENSHOT_PROTECTION] = enabled }
+    }
+
     suspend fun updateMaskIdentifiers(enabled: Boolean) {
         context.dataStore.edit { it[KEY_MASK_IDENTIFIERS] = enabled }
     }
@@ -115,8 +123,15 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
-    suspend fun updateCalendarSync(enabled: Boolean) {
-        context.dataStore.edit { it[KEY_CALENDAR_SYNC] = enabled }
+    suspend fun updateCalendarSync(enabled: Boolean, maskTitles: Boolean = true) {
+        context.dataStore.edit {
+            it[KEY_CALENDAR_SYNC] = enabled
+            it[KEY_MASK_CALENDAR_TITLES] = maskTitles
+        }
+    }
+
+    suspend fun updateMaskCalendarTitles(masked: Boolean) {
+        context.dataStore.edit { it[KEY_MASK_CALENDAR_TITLES] = masked }
     }
 
     suspend fun updateNotificationSniff(enabled: Boolean) {
@@ -132,6 +147,7 @@ class UserPreferencesRepository @Inject constructor(
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_AMOLED_BLACK = booleanPreferencesKey("amoled_pure_black")
         private val KEY_APP_BIOMETRIC_LOCK = booleanPreferencesKey("app_biometric_lock")
+        private val KEY_SCREENSHOT_PROTECTION = booleanPreferencesKey("screenshot_protection")
         private val KEY_MASK_IDENTIFIERS = booleanPreferencesKey("mask_identifiers")
         private val KEY_REMINDER_HOUR = intPreferencesKey("reminder_hour")
         private val KEY_REMINDER_MINUTE = intPreferencesKey("reminder_minute")
@@ -139,6 +155,7 @@ class UserPreferencesRepository @Inject constructor(
         private val KEY_URGENT_DAYS = intPreferencesKey("urgent_days")
         private val KEY_BATCH_WINDOW = intPreferencesKey("batch_window_days")
         private val KEY_CALENDAR_SYNC = booleanPreferencesKey("calendar_sync_enabled")
+        private val KEY_MASK_CALENDAR_TITLES = booleanPreferencesKey("mask_calendar_titles")
         private val KEY_SNIFF_ENABLED = booleanPreferencesKey("notification_sniff_enabled")
         private val KEY_EXCHANGE_RATES = stringPreferencesKey("exchange_rates_json")
     }
